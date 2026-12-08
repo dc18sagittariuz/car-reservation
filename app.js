@@ -775,7 +775,12 @@ function renderAdmin(){
         : `<button class="btn sm" data-act="pw-open" data-id="${p.id}">ตั้งรหัสผ่านใหม่</button>`;
     if(S.isSuper && !me) pw += ` <button class="btn sm danger" data-act="deluser" data-id="${p.id}">${S.confirmDel==='user-'+p.id?'ยืนยันลบผู้ใช้':'ลบผู้ใช้'}</button>`;
     if(S.pwShown[p.id]) pw += `<div class="pw-new">รหัสใหม่: <code>${esc(S.pwShown[p.id])}</code> <button class="btn sm" data-act="copytext" data-text="${esc(S.pwShown[p.id])}">คัดลอก</button><span class="small muted"> แจ้งผู้ใช้ แล้วให้เปลี่ยนเองภายหลัง</span></div>`;
-    return `<tr><td>${esc(p.full_name)||'—'}</td><td>${esc(p.dept)||'—'}</td><td>${esc(p.email)}</td><td>${roleCell}</td><td>${pw}</td></tr>`;
+    const ed=S.userEdit&&S.userEdit.id===p.id?S.userEdit:null;
+    if(ed) return `<tr class="u-editing"><td><input class="u-in" data-uf="full_name" value="${esc(ed.full_name)}" placeholder="ชื่อ-นามสกุล" aria-label="ชื่อ"></td>
+      <td><input class="u-in" data-uf="dept" value="${esc(ed.dept)}" placeholder="ฝ่าย/หน่วยงาน" aria-label="ฝ่าย"></td><td>${esc(p.email)}</td><td>${roleCell}</td>
+      <td><div class="pw-box"><button class="btn sm primary" data-act="u-save" data-id="${p.id}">บันทึก</button><button class="btn sm" data-act="u-cancel" data-id="${p.id}">ยกเลิก</button></div></td></tr>`;
+    const editBtn = S.isSuper ? `<button class="btn sm" data-act="u-edit" data-id="${p.id}">แก้ไขชื่อ/ฝ่าย</button> ` : '';
+    return `<tr><td>${esc(p.full_name)||'—'}</td><td>${esc(p.dept)||'—'}</td><td>${esc(p.email)}</td><td>${roleCell}</td><td>${editBtn}${pw}</td></tr>`;
   }).join('') || '<tr><td colspan="5" class="muted">ยังไม่มีผู้ใช้</td></tr>';
   renderLine(); renderNotifs(); renderLineAdmin(); renderDriverLink('drvLink', false);
 }
@@ -921,6 +926,11 @@ $('copyLine').onclick=()=>copy($('lineMsg').textContent);
 function setJobFilter(f){ S.filter=f;
   $('jobFilter').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.f===f)); renderAdmin(); }
 $('jobFilter').onclick=e=>{ const b=e.target.closest('button'); if(b) setJobFilter(b.dataset.f); };
+// เก็บค่าที่พิมพ์ไว้ระหว่างแก้ไขผู้ใช้ ไม่ให้หายเมื่อหน้าจอรีเฟรชจาก realtime
+$('userRows').addEventListener('input',e=>{ const i=e.target.closest('.u-in'); if(i&&S.userEdit) S.userEdit[i.dataset.uf]=i.value; });
+$('userRows').addEventListener('keydown',e=>{ const i=e.target.closest('.u-in'); if(!i||!S.userEdit) return;
+  if(e.key==='Enter'){ e.preventDefault(); const b=document.querySelector('#userRows [data-act="u-save"]'); if(b) b.click(); }
+  if(e.key==='Escape'){ S.userEdit=null; renderAdmin(); } });
 $('aKpis').onclick=e=>{ const b=e.target.closest('button[data-f]'); if(!b) return; setJobFilter(b.dataset.f);
   $('jobFilter').scrollIntoView({behavior:'smooth',block:'nearest'}); };
 $('driverForm').addEventListener('submit',async e=>{ e.preventDefault(); const name=$('d-name').value.trim(); if(!name) return;
@@ -996,6 +1006,18 @@ document.addEventListener('click',async e=>{
     S.confirmDel=null; const { error }=await sb.from('bookings').delete().eq('id',id);
     if(error) return toast(errText(error)); toast('ลบการจองแล้ว'); reload('bookings'); return;
   }
+  if(act==='u-edit'){ const p=S.profiles.find(x=>x.id===id); if(!p) return;
+    S.userEdit={id, full_name:p.full_name||'', dept:p.dept||''}; renderAdmin();
+    const i=document.querySelector('#userRows .u-in'); if(i) i.focus(); return; }
+  if(act==='u-cancel'){ S.userEdit=null; renderAdmin(); return; }
+  if(act==='u-save'){ const ed=S.userEdit; if(!ed||ed.id!==id) return;
+    const full_name=ed.full_name.trim(), dept=ed.dept.trim();
+    if(!full_name) return toast('กรุณากรอกชื่อ');
+    const { error }=await sb.from('profiles').update({full_name, dept}).eq('id',id);
+    if(error) return toast(errText(error));
+    const p=S.profiles.find(x=>x.id===id); if(p){ p.full_name=full_name; p.dept=dept; }
+    if(id===S.user.id && S.profile){ S.profile.full_name=full_name; S.profile.dept=dept; renderHi(); }
+    S.userEdit=null; toast('บันทึกชื่อและฝ่ายแล้ว'); renderAdmin(); reload('profiles'); return; }
   if(act==='deluser'){
     if(S.confirmDel!=='user-'+id) return armConfirm('user-'+id);
     S.confirmDel=null; const { error }=await sb.rpc('admin_delete_user',{p_user:id});

@@ -60,6 +60,11 @@ begin
       raise exception 'ต้องมี Super Admin อย่างน้อย 1 คน';
     end if;
   end if;
+  -- แก้ชื่อ/ฝ่าย/เบอร์โทรของคนอื่นได้เฉพาะ Super Admin (ของตัวเองแก้ได้ทุกคน)
+  if (new.full_name, new.dept, new.phone) is distinct from (old.full_name, old.dept, old.phone)
+     and auth.uid() is not null and old.id <> auth.uid() and not public.is_superadmin() then
+    raise exception 'เฉพาะ Super Admin เท่านั้นที่แก้ข้อมูลของผู้ใช้คนอื่นได้';
+  end if;
   new.id := old.id; new.email := old.email;
   return new;
 end $$;
