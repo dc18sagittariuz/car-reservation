@@ -751,12 +751,14 @@ function renderAdmin(){
   const noDrv=S.bookings.filter(b=>b.status==='approved'&&!b.driverId&&b.end>n);
   const upcoming=S.bookings.filter(b=>b.status==='approved'&&b.end>n);
   $('pendingBadge').hidden=!pending.length; $('pendingBadge').textContent=pending.length;
-  $('aKpis').innerHTML=[[pending.length,'รออนุมัติ',pending.length>0],[noDrv.length,'ยังไม่มีคนขับ',noDrv.length>0],[onDay(today).filter(b=>b.status==='approved').length,'งานวันนี้',false],[upcoming.length,'งานที่จะถึง',false]]
-    .map(([v,l,a])=>`<div class="kpi ${a?'attn':''}"><b>${v}</b><span>${l}</span></div>`).join('');
+  const todayJobs=onDay(today).filter(b=>b.status==='approved');
+  // การ์ดตัวเลขกดได้ = กรองรายการด้านล่างเหมือนกดปุ่มตัวกรอง
+  $('aKpis').innerHTML=[['pending',pending.length,'รออนุมัติ',pending.length>0],['nodriver',noDrv.length,'ยังไม่มีคนขับ',noDrv.length>0],['today',todayJobs.length,'งานวันนี้',false],['upcoming',upcoming.length,'งานที่จะถึง',false]]
+    .map(([k,v,l,a])=>`<button type="button" class="kpi kpi-btn ${a?'attn':''}" data-f="${k}" aria-pressed="${S.filter===k}"><b>${v}</b><span>${l}</span></button>`).join('');
   const f=S.filter;
-  let list=f==='pending'?pending:f==='nodriver'?noDrv:f==='upcoming'?upcoming:S.bookings.slice();
+  let list=f==='pending'?pending:f==='nodriver'?noDrv:f==='today'?todayJobs.slice():f==='upcoming'?upcoming:S.bookings.slice();
   list.sort((a,b)=>f==='all'?(a.start<b.start?1:-1):(a.start<b.start?-1:1));
-  const em={pending:'ไม่มีคำขอที่รออนุมัติ',nodriver:'ทุกงานที่อนุมัติมีคนขับครบแล้ว',upcoming:'ยังไม่มีงานที่จะถึง',all:'ยังไม่มีการจองในระบบ'}[f];
+  const em={today:'วันนี้ไม่มีงานที่อนุมัติแล้ว',pending:'ไม่มีคำขอที่รออนุมัติ',nodriver:'ทุกงานที่อนุมัติมีคนขับครบแล้ว',upcoming:'ยังไม่มีงานที่จะถึง',all:'ยังไม่มีการจองในระบบ'}[f];
   $('adminList').innerHTML=list.length?list.slice(0,80).map(b=>card(b,'admin')).join(''):`<div class="empty">${em}</div>`;
   $('driverRows').innerHTML=S.drivers.length?S.drivers.map(d=>`<tr><td>${esc(d.name)}</td><td>${esc(d.phone)||'—'}</td><td>${esc(d.line_id)||'—'}</td><td class="n">${upcoming.filter(b=>b.driverId===d.id).length}</td>
     <td><button class="btn sm danger" data-act="deldrv" data-id="${d.id}">${S.confirmDel===d.id?'ยืนยันลบ':'ลบ'}</button></td></tr>`).join('')
@@ -916,8 +918,11 @@ $('sendTest').onclick=async()=>{
   if(error) return toast(errText(error)); toast('ส่งข้อความทดสอบแล้ว'); reload('line');
 };
 $('copyLine').onclick=()=>copy($('lineMsg').textContent);
-$('jobFilter').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; S.filter=b.dataset.f;
-  $('jobFilter').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b)); renderAdmin(); };
+function setJobFilter(f){ S.filter=f;
+  $('jobFilter').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.f===f)); renderAdmin(); }
+$('jobFilter').onclick=e=>{ const b=e.target.closest('button'); if(b) setJobFilter(b.dataset.f); };
+$('aKpis').onclick=e=>{ const b=e.target.closest('button[data-f]'); if(!b) return; setJobFilter(b.dataset.f);
+  $('jobFilter').scrollIntoView({behavior:'smooth',block:'nearest'}); };
 $('driverForm').addEventListener('submit',async e=>{ e.preventDefault(); const name=$('d-name').value.trim(); if(!name) return;
   const { error } = await sb.from('drivers').insert({name,phone:$('d-phone').value.trim(),line_id:$('d-line').value.trim()});
   if(error){ toast(errText(error)); return; }
