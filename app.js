@@ -847,9 +847,11 @@ function renderLineAdmin(){
     const hrs=Array.from({length:24},(_,h)=>`<option value="${h}">${pad(h)}:00</option>`).join('');
     if(!$('ls-hour').options.length) $('ls-hour').innerHTML=hrs;
     if(!$('ls-whour').options.length) $('ls-whour').innerHTML=hrs;
+    if(!$('ls-phour').options.length) $('ls-phour').innerHTML=hrs;
     $('ls-daily').checked=cfg.daily_enabled; $('ls-hour').value=String(cfg.daily_hour);
     $('ls-weekly').checked=cfg.weekly_enabled!==false; $('ls-whour').value=String(cfg.weekly_hour??16);
     $('ls-changes').checked=cfg.notify_changes; $('ls-cancel').checked=cfg.notify_cancel_admin; $('ls-new').checked=cfg.notify_new_request_admin;
+    $('ls-pending').checked=cfg.pending_enabled!==false; $('ls-phour').value=String(cfg.pending_hour??8);
   }
   const dis = L.missing || !cfg;
   ['lineCode','sendNow','sendTest','rmSetup'].forEach(id=>$(id).disabled=dis);
@@ -877,7 +879,7 @@ function renderDriverLink(id, canReset){
     <a class="btn sm" href="${esc(S.driverLink)}" target="_blank" rel="noopener">เปิดดู</a>
     ${canReset&&S.isSuper?`<button class="btn sm danger" data-act="drvlinkreset">${S.confirmDel==='drvlink'?'ยืนยัน (ลิงก์เก่าจะใช้ไม่ได้)':'สร้างลิงก์ใหม่'}</button>`:''}</div>`;
 }
-$('lineDay').onchange=()=>loadPreview();
+$('lineDay').onchange=()=>{ $('sendNow').textContent = $('lineDay').value==='pending' ? 'ส่งให้ผู้ดูแลตอนนี้' : 'ส่งเข้ากลุ่มคนขับตอนนี้'; loadPreview(); };
 $('rmSetup').onclick=async()=>{
   $('rmSetup').disabled=true; toast('กำลังติดตั้งเมนู…');
   try{
@@ -894,7 +896,8 @@ $('lineForm').addEventListener('input',()=>{ S.line.dirty=true; });
 $('lineForm').addEventListener('submit',async e=>{ e.preventDefault();
   const { error } = await sb.rpc('line_save_settings',{ p_daily_enabled:$('ls-daily').checked, p_daily_hour:+$('ls-hour').value,
     p_weekly_enabled:$('ls-weekly').checked, p_weekly_hour:+$('ls-whour').value,
-    p_notify_changes:$('ls-changes').checked, p_notify_cancel_admin:$('ls-cancel').checked, p_notify_new_request_admin:$('ls-new').checked });
+    p_notify_changes:$('ls-changes').checked, p_notify_cancel_admin:$('ls-cancel').checked, p_notify_new_request_admin:$('ls-new').checked,
+    p_pending_enabled:$('ls-pending').checked, p_pending_hour:+$('ls-phour').value });
   if(error) return toast(errText(error));
   S.line.dirty=false; toast('บันทึกการตั้งค่า LINE แล้ว'); reload('line');
 });
@@ -906,7 +909,7 @@ $('lineCode').onclick=async()=>{
 $('sendNow').onclick=async()=>{
   const what=$('lineDay').value;
   const { error } = await sb.rpc('line_send_now',{p_what:what});
-  if(error) return toast(errText(error)); toast('ส่งเข้าคิวแล้ว ข้อความจะถึงกลุ่มภายในไม่กี่วินาที'); reload('line');
+  if(error) return toast(errText(error)); toast(what==='pending' ? 'ส่งเข้าคิวแล้ว ข้อความจะถึงแชทผู้ดูแลภายในไม่กี่วินาที' : 'ส่งเข้าคิวแล้ว ข้อความจะถึงกลุ่มภายในไม่กี่วินาที'); reload('line');
 };
 $('sendTest').onclick=async()=>{
   const { error } = await sb.rpc('line_send_now',{p_what:'test'});

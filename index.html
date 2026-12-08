@@ -274,13 +274,14 @@
               <label class="chk"><input type="checkbox" id="ls-changes"><span>แจ้งกลุ่มคนขับทันที เมื่องานของวันนี้หรือพรุ่งนี้ (ที่ส่งสรุปไปแล้ว) มีงานใหม่ เปลี่ยนคนขับ หรือถูกยกเลิก</span></label>
               <label class="chk"><input type="checkbox" id="ls-cancel"><span>แจ้งผู้ดูแลเมื่อผู้จองยกเลิกการจองที่อนุมัติแล้ว</span></label>
               <label class="chk"><input type="checkbox" id="ls-new"><span>แจ้งผู้ดูแลเมื่อมีคำขอจองใหม่</span></label>
+              <label class="chk"><input type="checkbox" id="ls-pending"><span>เตือนผู้ดูแลทุกวันจันทร์–ศุกร์ เวลา <select id="ls-phour" aria-label="เวลาเตือนงานค้าง"></select> น. ถ้ามีงานรออนุมัติหรือยังไม่จัดคนขับ (ไม่มีงานค้างจะไม่ส่ง)</span></label>
               <div><button class="btn primary" type="submit">บันทึกการตั้งค่า</button></div>
             </form>
           </div>
         </div>
         <div class="col">
           <div class="panel">
-            <div class="panel-head"><h3>สรุปงาน</h3><select id="lineDay" style="width:auto" aria-label="ช่วงวัน"><option value="tomorrow">งานพรุ่งนี้</option><option value="today">งานวันนี้</option><option value="thisweek">งานสัปดาห์นี้</option><option value="nextweek">งานสัปดาห์หน้า</option></select></div>
+            <div class="panel-head"><h3>สรุปงาน</h3><select id="lineDay" style="width:auto" aria-label="ช่วงวัน"><option value="tomorrow">งานพรุ่งนี้</option><option value="today">งานวันนี้</option><option value="thisweek">งานสัปดาห์นี้</option><option value="nextweek">งานสัปดาห์หน้า</option><option value="pending">งานค้าง (ส่งผู้ดูแล)</option></select></div>
             <pre class="msg" id="lineMsg"></pre>
             <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
               <button class="btn primary" id="sendNow">ส่งเข้ากลุ่มคนขับตอนนี้</button>

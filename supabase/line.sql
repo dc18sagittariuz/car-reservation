@@ -29,6 +29,8 @@ insert into public.line_settings (id) values (1) on conflict (id) do nothing;
 alter table public.line_settings add column if not exists weekly_enabled boolean not null default true;
 alter table public.line_settings add column if not exists weekly_hour    int not null default 16;
 alter table public.line_settings add column if not exists driver_token   text not null default replace(gen_random_uuid()::text, '-', '');
+alter table public.line_settings add column if not exists pending_enabled boolean not null default true;
+alter table public.line_settings add column if not exists pending_hour    int not null default 8;
 alter table public.line_settings add column if not exists site_url       text not null default 'https://dc18sagittariuz.github.io/car-reservation/';
 
 -- ---------- คิวข้อความรอส่ง ----------
@@ -173,6 +175,61 @@ returns text language sql stable security definer set search_path = public as $$
     case when p_weeks = 0 then 'งานขับรถสัปดาห์นี้' else 'งานขับรถสัปดาห์หน้า' end)
 $$;
 
+-- ---------- เตือนผู้ดูแล: งานค้างอนุมัติ / ยังไม่จัดคนขับ ----------
+-- คืนค่า null ถ้าไม่มีงานค้าง (จะได้ไม่ส่งข้อความเปล่า)
+create or replace function public.line_pending_text()
+returns text language plpgsql stable security definer set search_path = public as $$
+declare
+  mon  text[] := array['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+  dayn text[] := array['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
+  nb   timestamp := now() at time zone 'Asia/Bangkok';
+  r record; ls timestamp; le timestamp; whenx text; tag text; age int;
+  np int := 0; nd int := 0; bp text := ''; bd text := ''; url text;
+begin
+  for r in
+    select b.*, v.kind as vkind, v.name as vname, v.plate as vplate
+      from public.bookings b left join public.vehicles v on v.id = b.vehicle_id
+     where b.end_at > now()
+       and (b.status = 'pending' or (b.status = 'approved' and b.driver_id is null))
+     order by b.start_at
+  loop
+    ls := r.start_at at time zone 'Asia/Bangkok';
+    le := r.end_at   at time zone 'Asia/Bangkok';
+    whenx := dayn[extract(dow from ls)::int + 1] || ' ' || extract(day from ls)::int || ' ' || mon[extract(month from ls)::int]
+      || ' · ' || to_char(ls, 'FMHH24.MI') || '–' || to_char(le, 'FMHH24.MI') || ' น.'
+      || case when le::date <> ls::date then ' (' || extract(day from le)::int || ' ' || mon[extract(month from le)::int] || ')' else '' end;
+    tag := case when r.start_at <= now() then ' 🔴 เริ่มแล้ว'
+                when ls::date = nb::date then ' 🔴 วันนี้'
+                when ls::date = nb::date + 1 then ' 🟠 พรุ่งนี้' else '' end;
+    if r.status = 'pending' then
+      np := np + 1;
+      age := nb::date - (r.created_at at time zone 'Asia/Bangkok')::date;
+      bp := bp || E'\n\n' || np || '. '
+        || case r.vkind when 'van' then '🚐 ' when 'pickup' then '🛻 ' else '🚗 ' end || coalesce(r.vname, 'รถ')
+        || tag || E'\n🕗 ' || whenx
+        || E'\n🙋 ' || r.requester || case when r.dept <> '' then ' (' || r.dept || ')' else '' end
+        || E'\n📍 ' || r.destination
+        || E'\n⏳ ' || case when age <= 0 then 'ขอเข้ามาวันนี้' else 'รอมาแล้ว ' || age || ' วัน' end;
+    else
+      nd := nd + 1;
+      bd := bd || E'\n\n' || nd || '. '
+        || case r.vkind when 'van' then '🚐 ' when 'pickup' then '🛻 ' else '🚗 ' end || coalesce(r.vname, 'รถ')
+        || tag || E'\n🕗 ' || whenx
+        || E'\n🙋 ' || r.requester || case when r.dept <> '' then ' (' || r.dept || ')' else '' end
+        || E'\n📍 ' || r.destination;
+    end if;
+  end loop;
+  if np + nd = 0 then return null; end if;
+  select site_url into url from public.line_settings where id = 1;
+  return '⏰ งานค้างรอผู้ดูแล'
+    || E'\n' || case when np > 0 then 'รออนุมัติ ' || np || ' งาน' else '' end
+    || case when np > 0 and nd > 0 then ' · ' else '' end
+    || case when nd > 0 then 'ยังไม่จัดคนขับ ' || nd || ' งาน' else '' end
+    || case when np > 0 then E'\n\n━━━━━━━━━━\n📝 รออนุมัติ (' || np || ')' || bp else '' end
+    || case when nd > 0 then E'\n\n━━━━━━━━━━\n👤 อนุมัติแล้ว ยังไม่จัดคนขับ (' || nd || ')' || bd else '' end
+    || case when coalesce(url,'') <> '' then E'\n\n━━━━━━━━━━\n👉 จัดการที่เว็บ: ' || url else '' end;
+end $$;
+
 -- ---------- ส่งข้อความเข้าคิว / ปลุก Edge Function ----------
 create or replace function public.line_kick()
 returns void language plpgsql security definer set search_path = public, extensions as $$
@@ -223,6 +280,17 @@ begin
   end if;
 end $$;
 
+-- เตือนงานค้างให้ผู้ดูแล (เรียกโดย pg_cron ทุกวัน แต่ส่งเฉพาะวันจันทร์–ศุกร์ และเมื่อมีงานค้าง)
+create or replace function public.line_enqueue_pending()
+returns void language plpgsql security definer set search_path = public as $$
+declare t text;
+begin
+  if not (select pending_enabled from public.line_settings where id = 1) then return; end if;
+  if extract(isodow from (now() at time zone 'Asia/Bangkok')) in (6, 7) then return; end if;
+  t := public.line_pending_text();
+  if t is not null then perform public.line_enqueue('admins', t); end if;
+end $$;
+
 -- ตั้งเวลา cron ใหม่ตามค่าที่ตั้งไว้ (pg_cron ใช้เวลา UTC, ไทย = UTC+7)
 create or replace function public.line_reschedule()
 returns void language plpgsql security definer set search_path = public as $$
@@ -233,6 +301,7 @@ begin
   -- วันศุกร์ (5) ตามเวลาไทย ถ้าก่อน 07:00 น. จะตรงกับวันพฤหัสบดี (4) ในเวลา UTC
   perform cron.schedule('line-weekly', format('0 %s * * %s', (s.weekly_hour - 7 + 24) % 24, case when s.weekly_hour < 7 then 4 else 5 end),
                         'select public.line_enqueue_weekly()');
+  perform cron.schedule('line-pending', format('0 %s * * *', (s.pending_hour - 7 + 24) % 24), 'select public.line_enqueue_pending()');
 end $$;
 
 -- ส่งซ้ำข้อความที่ค้าง/ล้มเหลว (เรียกโดย pg_cron ทุก 15 นาที)
@@ -304,14 +373,17 @@ begin
 end $$;
 
 drop function if exists public.line_save_settings(boolean,int,boolean,boolean,boolean);
+drop function if exists public.line_save_settings(boolean,int,boolean,int,boolean,boolean,boolean);
 create or replace function public.line_save_settings(
   p_daily_enabled boolean, p_daily_hour int, p_weekly_enabled boolean, p_weekly_hour int,
-  p_notify_changes boolean, p_notify_cancel_admin boolean, p_notify_new_request_admin boolean)
+  p_notify_changes boolean, p_notify_cancel_admin boolean, p_notify_new_request_admin boolean,
+  p_pending_enabled boolean default true, p_pending_hour int default 8)
 returns void language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_superadmin() then raise exception 'เฉพาะ Super Admin'; end if;
   update public.line_settings set daily_enabled = p_daily_enabled, daily_hour = p_daily_hour,
     weekly_enabled = p_weekly_enabled, weekly_hour = p_weekly_hour,
+    pending_enabled = p_pending_enabled, pending_hour = p_pending_hour,
     notify_changes = p_notify_changes, notify_cancel_admin = p_notify_cancel_admin,
     notify_new_request_admin = p_notify_new_request_admin, updated_at = now()
    where id = 1;
@@ -341,7 +413,8 @@ begin
     when 'today'    then public.line_daily_text_rel(0)
     when 'tomorrow' then public.line_daily_text_rel(1)
     when 'thisweek' then public.line_week_text_rel(0)
-    when 'nextweek' then public.line_week_text_rel(1) end;
+    when 'nextweek' then public.line_week_text_rel(1)
+    when 'pending'  then coalesce(public.line_pending_text(), '✅ ไม่มีงานค้าง (ระบบจะไม่ส่งข้อความเตือนถ้าไม่มีงานค้าง)') end;
 end $$;
 
 -- ---------- ปฏิทินสำหรับพนักงานขับรถ (เปิดด้วยลิงก์ที่มีรหัส ไม่ต้องล็อกอิน) ----------
@@ -394,6 +467,10 @@ begin
   if p_what = 'tomorrow' then perform public.line_enqueue('drivers', public.line_daily_text_rel(1)); end if;
   if p_what = 'thisweek' then perform public.line_enqueue('drivers', public.line_week_text_rel(0)); end if;
   if p_what = 'nextweek' then perform public.line_enqueue('drivers', public.line_week_text_rel(1)); end if;
+  if p_what = 'pending' then
+    if public.line_pending_text() is null then raise exception 'ไม่มีงานค้าง จึงไม่ได้ส่งข้อความ'; end if;
+    perform public.line_enqueue('admins', public.line_pending_text());
+  end if;
   if p_what = 'test' then
     perform public.line_enqueue('drivers', '✅ ทดสอบการเชื่อมต่อ: กลุ่มนี้จะได้รับแจ้งงานขับรถจากระบบจองรถ');
     perform public.line_enqueue('admins',  '✅ ทดสอบการเชื่อมต่อ: แชทนี้จะได้รับแจ้งเตือนสำหรับผู้ดูแลระบบจองรถ');
@@ -471,7 +548,9 @@ grant execute on function public.driver_link()                       to authenti
 grant execute on function public.driver_link_reset()                 to authenticated;
 grant execute on function public.line_new_pair_code()                to authenticated;
 grant execute on function public.line_unlink(text)                   to authenticated;
-grant execute on function public.line_save_settings(boolean,int,boolean,int,boolean,boolean,boolean) to authenticated;
+grant execute on function public.line_save_settings(boolean,int,boolean,int,boolean,boolean,boolean,boolean,int) to authenticated;
+revoke all on function public.line_pending_text()                    from public, anon, authenticated;
+revoke all on function public.line_enqueue_pending()                 from public, anon, authenticated;
 grant execute on function public.line_send_now(text)                 to authenticated;
 
 -- ---------- งานตั้งเวลา (pg_cron ใช้เวลา UTC) ----------
